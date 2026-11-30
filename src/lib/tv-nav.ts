@@ -1,0 +1,151 @@
+/**
+ * 电视遥控器的方向键「空间导航」：在当前可聚焦元素里，按方向找几何上最近的下一个。
+ * 纯 DOM 计算，不依赖 React；tv-mode.tsx 负责接键盘事件。
+ */
+
+export type Direction = 'up' | 'down' | 'left' | 'right';
+
+const FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[role="button"]:not([aria-disabled="true"])',
+  '[role="tab"]',
+  '[role="option"]',
+  '[role="menuitem"]',
+  '[tabindex]:not([tabindex="-1"])',
+  '[data-tv-focusable]',
+].join(',');
+
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+function isVisible(el: HTMLElement, rect: DOMRect): boolean {
+  if (rect.width < 2 || rect.height < 2) return false;
+  if (el.closest('[aria-hidden="true"], [inert]')) return false;
+  const style = getComputedStyle(el);
+  if (style.visibility === 'hidden' || style.display === 'none') return false;
+  // 透明且不可点的元素（如悬停才出现的按钮）：聚焦后会通过 focus:opacity-100 现身，仍算可见
+  return true;
+}
+
+/** 当前导航范围：最上层的模态对话框 / 抽屉，没有则整页 */
+export function currentScope(): ParentNode {
+  const dialogs = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="alertdialog"], [role="dialog"][aria-modal="true"], [role="dialog"]')
+  ).filter((d) => {
+    const r = d.getBoundingClientRect();
+    // 关闭后仍挂载、只是移出屏幕的抽屉不算
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+  });
+  // alertdialog（确认框）优先；其余取文档顺序最后一个（通常是最上层）
+  const alert = dialogs.filter((d) => d.getAttribute('role') === 'alertdialog').pop();
+  return alert ?? dialogs.pop() ?? document;
+}
+
+export function focusableIn(scope: ParentNode): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const el of Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE))) {
+    const rect = el.getBoundingClientRect();
+    if (isVisible(el, rect)) out.push(el);
+  }
+  return out;
+}
+
+function overlap(a1: number, a2: number, b1: number, b2: number): number {
+  return Math.max(0, Math.min(a2, b2) - Math.max(a1, b1));
+}
+
+/**
+ * 给定方向的候选打分：主轴距离 + 2×副轴偏移，副轴有重叠时偏移记 0。
+ * 返回 null 表示不在该方向上。
+ */
+export function score(from: Rect, to: Rect, dir: Direction): number | null {
+  const fcx = (from.left + from.right) / 2;
+  const fcy = (from.top + from.bottom) / 2;
+  const tcx = (to.left + to.right) / 2;
+  const tcy = (to.top + to.bottom) / 2;
+  let primary: number;
+  let secondary: number;
+  switch (dir) {
+    case 'right':
+      if (tcx <= fcx + 1 || to.right <= from.right) return null;
+      primary = Math.max(0, to.left - from.right);
+      secondary = overlap(from.top, from.bottom, to.top, to.bottom) > 0 ? 0 : Math.abs(tcy - fcy);
+      break;
+    case 'left':
+      if (tcx >= fcx - 1 || to.left >= from.left) return null;
+      primary = Math.max(0, from.left - to.right);
+      secondary = overlap(from.top, from.bottom, to.top, to.bottom) > 0 ? 0 : Math.abs(tcy - fcy);
+      break;
+    case 'down':
+      if (tcy <= fcy + 1 || to.bottom <= from.bottom) return null;
+      primary = Math.max(0, to.top - from.bottom);
+      secondary = overlap(from.left, from.right, to.left, to.right) > 0 ? Math.abs(to.left - from.left) * 0.05 : Math.abs(tcx - fcx);
+      break;
+    case 'up':
+      if (tcy >= fcy - 1 || to.top >= from.top) return null;
+      primary = Math.max(0, from.top - to.bottom);
+      secondary = overlap(from.left, from.right, to.left, to.right) > 0 ? Math.abs(to.left - from.left) * 0.05 : Math.abs(tcx - fcx);
+      break;
+  }
+  return primary + secondary * 2;
+}
+
+export function findNext(current: HTMLElement | null, candidates: HTMLElement[], dir: Direction): HTMLElement | null {
+  if (!current) return null;
+  const from = current.getBoundingClientRect();
+  let best: HTMLElement | null = null;
+  let bestScore = Infinity;
+  for (const c of candidates) {
+    if (c === current || c.contains(current) || current.contains(c)) continue;
+    const s = score(from, c.getBoundingClientRect(), dir);
+    if (s !== null && s < bestScore) {
+      bestScore = s;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/** 没有焦点时的起点：视口内最靠左上的元素 */
+export function firstInViewport(candidates: HTMLElement[]): HTMLElement | null {
+  const vh = window.innerHeight;
+  const inView = candidates.filter((c) => {
+    const r = c.getBoundingClientRect();
+    return r.bottom > 0 && r.top < vh;
+  });
+  const list = inView.length ? inView : candidates;
+  let best: HTMLElement | null = null;
+  let bestKey = Infinity;
+  for (const c of list) {
+    const r = c.getBoundingClientRect();
+    const key = Math.round(r.top / 20) * 100_000 + r.left;
+    if (key < bestKey) {
+      bestKey = key;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/** 聚焦并滚到可见（只在元素不完整可见时才滚，避免画面乱跳） */
+export function focusAndReveal(el: HTMLElement): void {
+  if (el.matches('[data-tv-focusable]') && !el.hasAttribute('tabindex')) el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+  const r = el.getBoundingClientRect();
+  const margin = 48;
+  const vh = window.innerHeight;
+  const vw = window.innerWidth;
+  if (r.top < margin || r.bottom > vh - margin || r.left < 0 || r.right > vw) {
+    el.scrollIntoView({ block: r.height > vh * 0.6 ? 'start' : 'center', inline: 'nearest', behavior: 'smooth' });
+  }
+}

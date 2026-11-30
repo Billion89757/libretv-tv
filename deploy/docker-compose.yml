@@ -1,0 +1,18 @@
+# VPS 部署：docker compose up -d
+services:
+  libretv:
+    image: ghcr.io/billion89757/libretv-tv:latest
+    container_name: libretv
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file: .env
+    environment:
+      # 视频不经过 VPS 中转（本分支默认就是关闭，这里写明以免误开）
+      - MEDIA_PROXY=off
+    volumes:
+      # 播放记录 / 收藏的同步数据
+      - libretv-data:/app/data
+
+volumes:
+  libretv-data:
