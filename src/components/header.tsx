@@ -7,6 +7,8 @@ import { ThemeToggle } from './theme';
 import { SourceManagerDrawer } from './source-manager';
 import { HistoryPanel } from './history-panel';
 import { FavoritesPanel } from './favorites';
+import { ConfirmDialog } from './confirm-dialog';
+import { useAuth } from './auth';
 import { Icon, type IconName } from './icon';
 import { SearchHistoryDropdown, useSearchHistory } from './search-history';
 import { cn } from '@/lib/utils';
@@ -18,6 +20,8 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const { user, logout } = useAuth();
   /** 移动端（<sm）折叠菜单：窄屏放不下 5 个导航项 + 3 个图标按钮 */
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -121,6 +125,17 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
             <IconButton label="设置" onClick={() => setSettingsOpen(true)}>
               <Icon name="gear" />
             </IconButton>
+            {user && (
+              <button
+                type="button"
+                className="ml-1 max-w-[9rem] truncate px-2.5 py-1.5 rounded-md text-sm text-muted hover:text-content hover:bg-hover transition-colors"
+                onClick={() => setConfirmLogout(true)}
+                aria-label={`当前账号 ${user}，点击切换账号`}
+                title="切换账号 / 退出登录"
+              >
+                {user}
+              </button>
+            )}
           </nav>
 
           {/* 手机：设置直接露出（最常用），其余收进汉堡菜单 */}
@@ -177,6 +192,17 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
               >
                 我的收藏
               </MenuAction>
+              {user && (
+                <MenuAction
+                  icon="undo"
+                  onClick={() => {
+                    closeMenu();
+                    setConfirmLogout(true);
+                  }}
+                >
+                  切换账号（{user}）
+                </MenuAction>
+              )}
             </div>
             <div className="mt-1.5 flex items-center justify-between rounded-lg bg-chip px-3 py-2">
               <span className="text-xs text-muted">外观主题</span>
@@ -189,6 +215,17 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
       <SourceManagerDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <HistoryPanel open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <FavoritesPanel open={favoritesOpen} onClose={() => setFavoritesOpen(false)} />
+      <ConfirmDialog
+        open={confirmLogout}
+        title={`退出账号「${user ?? ''}」？`}
+        message="退出后可以登录其他账号。换成其他账号登录时，本机的观看记录和收藏会换成那个账号的。"
+        confirmLabel="退出登录"
+        onCancel={() => setConfirmLogout(false)}
+        onConfirm={() => {
+          setConfirmLogout(false);
+          void logout();
+        }}
+      />
     </>
   );
 }

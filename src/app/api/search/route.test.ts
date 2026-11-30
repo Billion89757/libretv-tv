@@ -37,7 +37,7 @@ function mockUpstream(): void {
 }
 
 function makeRequest(body: unknown, stream = false): Request {
-  const { token } = signSession();
+  const { token } = signSession('tester');
   return new Request(`https://local.test/api/search${stream ? '?stream=1' : ''}`, {
     method: 'POST',
     headers: {

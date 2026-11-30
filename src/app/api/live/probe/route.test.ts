@@ -40,7 +40,7 @@ function mockUpstream(): { fn: ReturnType<typeof vi.fn> } {
 }
 
 function makeRequest(urls: string[], stream: boolean): Request {
-  const { token } = signSession();
+  const { token } = signSession('tester');
   return new Request(`https://local.test/api/live/probe${stream ? '?stream=1' : ''}`, {
     method: 'POST',
     headers: {

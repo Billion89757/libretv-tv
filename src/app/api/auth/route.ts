@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { SESSION_COOKIE, checkRateLimit, sessionFromCookieHeader, signSession, checkPassword, clearRateLimit, isPasswordConfigured } from '@/lib/auth';
+import { SESSION_COOKIE, checkRateLimit, userFromCookieHeader, signSession, checkPassword, clearRateLimit, isPasswordConfigured, normalizeUsername } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 
@@ -20,20 +20,30 @@ export async function POST(req: Request) {
   }
 
   let password = '';
+  let rawUser: unknown = '';
   try {
-    const body = (await req.json()) as { password?: string };
+    const body = (await req.json()) as { password?: string; username?: string };
     password = String(body.password ?? '');
+    rawUser = body.username;
   } catch {
     return NextResponse.json({ success: false, error: '请求格式错误' }, { status: 400 });
   }
 
-  if (!checkPassword(password)) {
-    return NextResponse.json({ success: false, error: '密码错误' }, { status: 401 });
+  const username = normalizeUsername(rawUser);
+  if (!username) {
+    return NextResponse.json(
+      { success: false, error: '请输入账号（1-32 位，可用中英文、数字、下划线）' },
+      { status: 400 }
+    );
+  }
+
+  if (!checkPassword(password, username)) {
+    return NextResponse.json({ success: false, error: '账号或密码错误' }, { status: 401 });
   }
 
   clearRateLimit(ip);
-  const { token, expiresAt } = signSession();
-  const res = NextResponse.json({ success: true });
+  const { token, expiresAt } = signSession(username);
+  const res = NextResponse.json({ success: true, user: username });
   // Cookie Secure 策略：COOKIE_SECURE 环境变量显式覆盖；否则按 x-forwarded-proto 推导。
   // 不能依赖 req.url——Next.js Route Handler 中它是内部转发地址，并非用户侧的原始协议。
   const secure = process.env.COOKIE_SECURE === 'true'
@@ -53,8 +63,8 @@ export async function POST(req: Request) {
 
 /** GET：查询当前会话状态 */
 export async function GET(req: Request) {
-  const verified = sessionFromCookieHeader(req.headers.get('cookie'));
-  return NextResponse.json({ success: true, verified });
+  const user = userFromCookieHeader(req.headers.get('cookie'));
+  return NextResponse.json({ success: true, verified: user !== null, user });
 }
 
 /** DELETE：登出 */

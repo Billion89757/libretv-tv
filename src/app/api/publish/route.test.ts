@@ -25,7 +25,7 @@ vi.mock('@/lib/source-list-publish', () => ({
 function makeRequest(body: unknown, options?: { authenticated?: boolean }): Request {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (options?.authenticated !== false) {
-    headers.cookie = `${SESSION_COOKIE}=${signSession().token}`;
+    headers.cookie = `${SESSION_COOKIE}=${signSession('tester').token}`;
   }
   return new Request('https://local.test/api/publish', {
     method: 'POST',

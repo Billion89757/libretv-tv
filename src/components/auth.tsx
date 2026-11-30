@@ -4,7 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useQueryClient } from '@tanstack/react-query';
 import { api, onUnauthorized, STATUS_QUERY_KEY } from '@/lib/client-api';
 import { applyEnvPresets } from '@/lib/subscription-sync';
-import { startCloudSync } from '@/lib/cloud-sync';
+import { isCloudSyncStarted, startCloudSync } from '@/lib/cloud-sync';
+import { lastUsername, prepareAccount, rememberUsername } from '@/lib/account';
 import type { AuthStatusResponse } from '@/lib/types';
 import { useToast } from './toast';
 
@@ -23,6 +24,8 @@ interface AuthContextValue {
   setupRequired: SetupRequired;
   /** /api/status 返回的应用版本（构建时从 package.json 注入） */
   version: string | null;
+  /** 当前登录的账号 */
+  user: string | null;
   openLogin: () => void;
   logout: () => Promise<void>;
 }
@@ -32,6 +35,7 @@ const AuthContext = createContext<AuthContextValue>({
   verified: false,
   setupRequired: false,
   version: null,
+  user: null,
   openLogin: () => {},
   logout: async () => {},
 });
@@ -43,10 +47,24 @@ export function useAuth(): AuthContextValue {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [checked, setChecked] = useState(false);
   const [verified, setVerified] = useState(false);
-  // 登录确认后启动云同步（播放记录 / 进度 / 收藏），重复调用无副作用
+  const [user, setUser] = useState<string | null>(null);
+  // 登录确认后：先按账号整理本机数据，再启动云同步（播放记录 / 进度 / 收藏 / 源设置）
   useEffect(() => {
-    if (verified) startCloudSync();
-  }, [verified]);
+    if (!verified || !user) return;
+    let cancelled = false;
+    void prepareAccount(user).then((reset) => {
+      if (cancelled) return;
+      // 本页已经在同步另一个账号的数据：整页刷新，丢掉内存里的旧状态
+      if (reset && isCloudSyncStarted()) {
+        window.location.reload();
+        return;
+      }
+      startCloudSync();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [verified, user]);
   const [setupRequired, setSetupRequired] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -61,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((s) => {
         if (cancelled) return;
         setVerified(s.verified);
+        setUser(s.user ?? null);
         setSetupRequired(!s.passwordRequired);
         setVersion(s.version);
         setChecked(true);
@@ -79,6 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const setup = (event as CustomEvent).detail === 'setup';
         setSetupRequired(setup);
         setVerified(false);
+        setUser(null);
         setModalOpen(true);
       }),
     []
@@ -91,17 +111,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await api.logout();
     } finally {
       setVerified(false);
+      setUser(null);
+      setModalOpen(true);
       toast('已退出登录', 'info');
     }
   }, [toast]);
 
-  const handleLoginSuccess = useCallback(async () => {
+  const handleLoginSuccess = useCallback(async (name: string) => {
+    setUser(name);
     setVerified(true);
     setSetupRequired(false);
     setModalOpen(false);
     // 登录前以 401 失败的查询（如豆瓣推荐）需要重新拉取
     queryClient.invalidateQueries();
-    toast('验证成功', 'success');
+    toast(`已登录：${name}`, 'success');
     // 预置订阅（DEFAULT_SUBSCRIPTIONS）的首屏同步发生在登录之前，会 401 静默失败，
     // 这里用缓存中的 /api/status 补跑一次（缓存缺失时回落为一次请求）
     try {
@@ -120,7 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [toast, queryClient]);
 
   return (
-    <AuthContext.Provider value={{ checked, verified, setupRequired, version, openLogin, logout }}>
+    <AuthContext.Provider value={{ checked, verified, setupRequired, version, user, openLogin, logout }}>
       {children}
       {modalOpen && (
         <LoginModal
@@ -139,10 +162,12 @@ function LoginModal({
   onClose,
 }: {
   setupRequired: boolean;
-  onSuccess: () => void;
+  onSuccess: (user: string) => void;
   onClose: () => void;
 }) {
+  const [username, setUsername] = useState(() => lastUsername());
   const [password, setPassword] = useState('');
+  const pwRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -160,17 +185,27 @@ function LoginModal({
   }, [onClose]);
 
   const submit = async () => {
-    if (!password.trim() || loading) return;
+    if (!username.trim()) {
+      inputRef.current?.focus();
+      return;
+    }
+    if (!password.trim()) {
+      pwRef.current?.focus();
+      return;
+    }
+    if (loading) return;
     setLoading(true);
     setError('');
     try {
-      await api.login(password);
-      onSuccess();
+      const res = await api.login(username.trim(), password);
+      const name = res.user || username.trim().toLowerCase();
+      rememberUsername(name);
+      onSuccess(name);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '验证失败';
-      setError(msg === '需要登录' ? '密码错误' : msg);
+      setError(msg === '需要登录' ? '账号或密码错误' : msg);
       setPassword('');
-      inputRef.current?.focus();
+      pwRef.current?.focus();
     } finally {
       setLoading(false);
     }
@@ -199,8 +234,8 @@ function LoginModal({
           </>
         ) : (
           <>
-            <h2 className="text-lg font-semibold text-content mb-1">访问验证</h2>
-            <p className="text-sm text-muted mb-4">请输入密码继续访问</p>
+            <h2 className="text-lg font-semibold text-content mb-1">登录</h2>
+            <p className="text-sm text-muted mb-4">同一账号的设备之间同步观看记录、收藏和视频源</p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -209,15 +244,27 @@ function LoginModal({
             >
               <input
                 ref={inputRef}
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="input w-full"
+                placeholder="账号"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={32}
+              />
+              <input
+                ref={pwRef}
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="input w-full"
+                className="input w-full mt-3"
                 placeholder="密码"
                 autoComplete="current-password"
               />
               {error && <p className="mt-2 text-sm text-danger">{error}</p>}
-              <button type="submit" className="btn-primary w-full mt-4" disabled={loading || !password.trim()}>
+              <button type="submit" className="btn-primary w-full mt-4" disabled={loading || !password.trim() || !username.trim()}>
                 {loading ? '验证中...' : '进入'}
               </button>
             </form>

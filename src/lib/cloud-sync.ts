@@ -227,6 +227,10 @@ function schedulePush(): void {
   }, PUSH_DELAY_MS);
 }
 
+export function isCloudSyncStarted(): boolean {
+  return started;
+}
+
 /** 登录确认后调用一次即可：启动自动同步（重复调用无副作用） */
 export function startCloudSync(): void {
   if (started || typeof window === 'undefined') return;

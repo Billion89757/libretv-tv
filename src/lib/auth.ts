@@ -29,41 +29,90 @@ function hmac(payload: string): string {
   return crypto.createHmac('sha256', getSecret()).update(payload).digest('hex');
 }
 
-/** 生成签名会话 token：`<expiresAtMs>.<hmac>` */
-export function signSession(): { token: string; expiresAt: number } {
+/**
+ * 账号名：去首尾空格、英文转小写；1-32 位，允许中英文、数字、下划线、横线、点。
+ * 不合法返回 null。
+ */
+export function normalizeUsername(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const u = raw.trim().toLowerCase();
+  if (u.length < 1 || u.length > 32) return null;
+  return /^[\p{L}\p{N}_.-]+$/u.test(u) ? u : null;
+}
+
+/**
+ * 账号密码表（可选）：USERS={"alice":"pwd1","bob":"pwd2"}。
+ * 表里有的账号用各自密码；不在表里的账号用全站 PASSWORD（首次登录即创建）。
+ * 设 ALLOW_NEW_USERS=0 时只允许表里的账号登录。
+ */
+function userTable(): Record<string, string> {
+  const raw = process.env.USERS;
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const u = normalizeUsername(k);
+      if (u && typeof v === 'string' && v) out[u] = v;
+    }
+    return out;
+  } catch {
+    console.warn('[LibreTV] USERS 不是合法的 JSON 对象，已忽略');
+    return {};
+  }
+}
+
+function b64(s: string): string {
+  return Buffer.from(s, 'utf8').toString('base64url');
+}
+
+/** 生成签名会话 token：`<expiresAtMs>.<base64url(账号)>.<hmac>` */
+export function signSession(username: string): { token: string; expiresAt: number } {
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  const payload = String(expiresAt);
+  const payload = `${expiresAt}.${b64(username)}`;
   return { token: `${payload}.${hmac(payload)}`, expiresAt };
 }
 
-/** 校验会话 token 的签名与有效期 */
-export function verifySession(token: string | undefined | null): boolean {
-  if (!token) return false;
-  const dot = token.lastIndexOf('.');
-  if (dot <= 0) return false;
-  const payload = token.slice(0, dot);
-  const sig = token.slice(dot + 1);
+/** 校验会话 token，返回账号名；无效返回 null（旧版不带账号的 token 视为无效，需重新登录） */
+export function verifySession(token: string | undefined | null): string | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [exp, user64, sig] = parts;
+  const payload = `${exp}.${user64}`;
   const expected = hmac(payload);
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
-  const expiresAt = parseInt(payload, 10);
-  if (!Number.isFinite(expiresAt)) return false;
-  return Date.now() < expiresAt;
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const expiresAt = parseInt(exp, 10);
+  if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) return null;
+  try {
+    return normalizeUsername(Buffer.from(user64, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
 }
 
-/** 恒定时间比较密码（比较 sha256 摘要避免长度泄漏） */
-export function checkPassword(input: string): boolean {
-  const password = getPassword();
-  if (!password) return false;
+function safeEqual(input: string, expectedPassword: string): boolean {
   const a = crypto.createHash('sha256').update(input).digest();
-  const b = crypto.createHash('sha256').update(password).digest();
+  const b = crypto.createHash('sha256').update(expectedPassword).digest();
   return crypto.timingSafeEqual(a, b);
 }
 
-/** 从请求 Cookie 中解析会话 */
-export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
-  if (!cookieHeader) return false;
+/** 校验账号密码（恒定时间比较） */
+export function checkPassword(input: string, username: string): boolean {
+  const table = userTable();
+  if (username in table) return safeEqual(input, table[username]);
+  if (process.env.ALLOW_NEW_USERS === '0' || process.env.ALLOW_NEW_USERS === 'false') return false;
+  const password = getPassword();
+  if (!password) return false;
+  return safeEqual(input, password);
+}
+
+/** 从请求 Cookie 中解析当前账号；未登录返回 null */
+export function userFromCookieHeader(cookieHeader: string | null): string | null {
+  if (!cookieHeader) return null;
   const cookies = cookieHeader.split(';');
   for (const c of cookies) {
     const eq = c.indexOf('=');
@@ -73,7 +122,12 @@ export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
       return verifySession(decodeURIComponent(c.slice(eq + 1).trim()));
     }
   }
-  return false;
+  return null;
+}
+
+/** 从请求 Cookie 中解析会话 */
+export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
+  return userFromCookieHeader(cookieHeader) !== null;
 }
 
 // —— 登录速率限制（内存实现，单实例部署足够；多实例可换 Redis） ——

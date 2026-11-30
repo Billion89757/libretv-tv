@@ -46,7 +46,7 @@ async function readJson(res: Response): Promise<SubPayload> {
 }
 
 function makeRequest(subUrl = 'https://feed.example.com/subscription.json'): Request {
-  const { token } = signSession();
+  const { token } = signSession('tester');
   const sp = new URLSearchParams({ url: subUrl });
   return new Request(`https://local.test/api/source-list?${sp.toString()}`, {
     headers: { cookie: `${SESSION_COOKIE}=${token}` },
