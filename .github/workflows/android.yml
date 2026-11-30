@@ -33,7 +33,9 @@ jobs:
         env:
           # 仓库变量 SERVER_URL（Settings → Secrets and variables → Actions → Variables）
           DEFAULT_SERVER_URL: ${{ vars.SERVER_URL || 'http://107.172.212.214:8080' }}
-        run: gradle -p android :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle -p android :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: 整理文件
         id: out
@@ -70,3 +72,16 @@ jobs:
           git add LibreTV-TV-latest.apk VERSION
           git commit -m "APK ${{ steps.out.outputs.version }}"
           git push -f origin apk-tmp:apk
+
+      - name: 失败时保存日志到 ci-logs 分支
+        if: failure()
+        run: |
+          cp build.log /tmp/android-build.log 2>/dev/null || echo "no log" > /tmp/android-build.log
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git switch --orphan ci-logs-tmp
+          git rm -rf --quiet . || true
+          tail -c 200000 /tmp/android-build.log > android-build.log
+          git add android-build.log
+          git commit -m "android build log ${GITHUB_RUN_NUMBER}"
+          git push -f origin ci-logs-tmp:ci-logs-android
