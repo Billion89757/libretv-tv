@@ -213,6 +213,14 @@ export async function applyEnvPresets(
 ): Promise<void> {
   if (Array.isArray(status.defaultSources)) {
     useAppStore.getState().setEnvSources(status.defaultSources);
+    // 兜底：本机一个可用的已勾选源都没有时，把服务器预置的源全部勾上（成人源除外），
+    // 避免新设备（如电视）打开就提示「请先勾选点播源」
+    const st = useAppStore.getState();
+    const valid = new Set([...st.customAPIs.map((a) => a.key), ...status.defaultSources.map((a) => a.key)]);
+    if (status.defaultSources.length > 0 && !st.selectedKeys.some((k) => valid.has(k))) {
+      const keys = status.defaultSources.filter((a) => !(st.yellowFilter && a.isAdult)).map((a) => a.key);
+      useAppStore.setState({ selectedKeys: [...new Set([...st.selectedKeys, ...keys])] });
+    }
   }
   if (Array.isArray(status.defaultLiveSources)) {
     useAppStore.getState().setLiveEnvSources(status.defaultLiveSources);
