@@ -5,7 +5,7 @@ services:
     container_name: libretv
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "28090:8080"
     env_file: .env
     environment:
       # 视频不经过 VPS 中转（本分支默认就是关闭，这里写明以免误开）

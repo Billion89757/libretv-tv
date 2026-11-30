@@ -32,7 +32,7 @@ jobs:
       - name: 编译 APK
         env:
           # 仓库变量 SERVER_URL（Settings → Secrets and variables → Actions → Variables）
-          DEFAULT_SERVER_URL: ${{ vars.SERVER_URL || 'http://107.172.212.214:8080' }}
+          DEFAULT_SERVER_URL: ${{ vars.SERVER_URL || 'http://107.172.212.214:28090' }}
         run: |
           set -o pipefail
           gradle -p android :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
