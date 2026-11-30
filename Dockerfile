@@ -1,3 +1,4 @@
+# LibreTV 电视版镜像（GitHub Actions 构建）
 # ---- 构建阶段 ----
 FROM node:22-alpine AS builder
 WORKDIR /app
