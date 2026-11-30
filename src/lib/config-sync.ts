@@ -131,16 +131,61 @@ function applyData(data: Record<string, unknown>): void {
   refsChanged();
 }
 
+const KEYED_LISTS: Record<string, string> = {
+  customAPIs: 'key',
+  subscriptions: 'url',
+  liveSubscriptions: 'url',
+};
+const STRING_LISTS = [
+  'selectedKeys',
+  'envKeysSeen',
+  'envSubsSeen',
+  'liveSelectedUrls',
+  'liveFavorites',
+  'liveEnvKeysSeen',
+];
+
+/**
+ * 首次同步的合并：本机已有源配置时不直接丢弃，而是与服务器的取并集
+ * （同一个源以服务器为准），开关类设置以服务器为准。
+ */
+export function mergeConfigs(local: Record<string, unknown>, remote: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...local, ...remote };
+  for (const [k, id] of Object.entries(KEYED_LISTS)) {
+    const r = Array.isArray(remote[k]) ? (remote[k] as Record<string, unknown>[]) : [];
+    const l = Array.isArray(local[k]) ? (local[k] as Record<string, unknown>[]) : [];
+    const seen = new Set(r.map((x) => x?.[id]));
+    out[k] = [...r, ...l.filter((x) => x && !seen.has(x[id]))];
+  }
+  for (const k of STRING_LISTS) {
+    const r = Array.isArray(remote[k]) ? (remote[k] as unknown[]) : [];
+    const l = Array.isArray(local[k]) ? (local[k] as unknown[]) : [];
+    out[k] = [...new Set([...r, ...l])];
+  }
+  const rm = remote.skipMarks && typeof remote.skipMarks === 'object' ? remote.skipMarks : {};
+  const lm = local.skipMarks && typeof local.skipMarks === 'object' ? local.skipMarks : {};
+  out.skipMarks = { ...(lm as object), ...(rm as object) };
+  return out;
+}
+
 /**
  * 合并服务器上的设置。返回 true 表示本机需要把自己的设置推上去（服务器还没有设置时）。
- * - 本机首次同步：服务器有就整份采用；服务器没有就以本机为准上传；
+ * - 本机首次同步：服务器有就与本机合并（源取并集）；服务器没有就以本机为准上传；
  * - 之后：服务器的更新时间更晚才覆盖本机。
  */
 export function applyRemoteConfig(remote: RemoteConfig | undefined): boolean {
   if (!isConfigInitialized()) {
     setItem(INIT_KEY, '1');
     if (remote && remote.data) {
-      applyData(remote.data);
+      const local = pickConfig();
+      const merged = mergeConfigs(local, remote.data);
+      applyData(merged);
+      // 本机带来了服务器没有的源：合并结果推回服务器
+      if (JSON.stringify(pickConfig()) !== JSON.stringify(mergeConfigs({}, remote.data))) {
+        setItem(UPDATED_KEY, String(Date.now()));
+        setItem(PENDING_KEY, '1');
+        return true;
+      }
       setItem(UPDATED_KEY, String(remote.updatedAt));
       setItem(PENDING_KEY, null);
       return false;

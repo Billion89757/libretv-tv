@@ -276,22 +276,38 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val items = arrayOf("刷新页面", "修改服务器地址", "清除网页缓存", "退出")
+        val items = arrayOf("打开设置（视频源）", "我的收藏", "观看历史", "刷新页面", "修改服务器地址", "清除网页缓存", "退出")
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("LibreTV ${BuildConfig.VERSION_NAME}")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> webView?.reload() ?: serverUrl()?.let { showWeb(it) }
-                    1 -> showSetup(null)
-                    2 -> {
+                    0 -> clickPageButton("设置")
+                    1 -> clickPageButton("我的收藏")
+                    2 -> clickPageButton("观看历史")
+                    3 -> webView?.reload() ?: serverUrl()?.let { showWeb(it) }
+                    4 -> showSetup(null)
+                    5 -> {
                         webView?.clearCache(true)
                         Toast.makeText(this, "缓存已清除", Toast.LENGTH_SHORT).show()
                         webView?.reload()
                     }
-                    3 -> finish()
+                    6 -> finish()
                 }
             }
             .show()
+    }
+
+    /** 点击网页顶栏上对应的按钮（只有首页等带顶栏的页面才有） */
+    private fun clickPageButton(label: String) {
+        val wv = webView ?: return
+        val js = "(function(){var b=Array.prototype.slice.call(document.querySelectorAll('button[aria-label=\"$label\"]'))" +
+            ".filter(function(x){return x.offsetParent!==null})[0];if(!b)return false;b.click();return true})()"
+        wv.requestFocus()
+        wv.evaluateJavascript(js) { result ->
+            if (result != "true") {
+                Toast.makeText(this, "请先回到首页再打开「$label」", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     // —— 网页可调用的原生方法（window.LibreTVBox.xxx） ——

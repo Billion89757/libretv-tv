@@ -220,20 +220,32 @@ body {
 }
 
 /* —— 电视模式（遥控器操作）：焦点必须远远就能看清 —— */
-html.tv-mode *:focus {
-  outline: none;
-}
 html.tv-mode *:focus-visible,
-html.tv-mode [data-tv-player]:focus {
-  outline: 3px solid #3b82f6 !important;
-  outline-offset: 3px;
-  box-shadow: 0 0 0 7px rgba(59, 130, 246, 0.35);
+html.tv-mode *:focus {
+  outline: 4px solid #60a5fa !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 8px rgba(96, 165, 250, 0.35);
   border-radius: 0.5rem;
 }
-/* 卡片聚焦轻微放大，远处更容易分辨当前位置 */
-html.tv-mode [role='button']:focus-visible {
+/* 弹窗/抽屉容器本身获得焦点时不画框 */
+html.tv-mode [role='dialog']:focus,
+html.tv-mode [role='alertdialog']:focus {
+  outline: none !important;
+  box-shadow: none;
+}
+/* 卡片：外框画在内侧，避免被列表容器裁掉看不见 */
+html.tv-mode [role='button']:focus,
+html.tv-mode [data-tv-player]:focus {
+  outline-offset: -4px;
+  box-shadow: none;
+}
+html.tv-mode [role='button']:focus {
   transform: scale(1.04);
   transition: transform 120ms ease-out;
+}
+/* 输入框聚焦但未进入编辑（只读）：提示按 OK 输入 */
+html.tv-mode input[data-tv-readonly='1']:read-only:focus {
+  caret-color: transparent;
 }
 /* 悬停才显示的按钮（如删除）在电视上也要能被看到 */
 html.tv-mode .group:focus-within .opacity-0 {

@@ -137,9 +137,72 @@ export function firstInViewport(candidates: HTMLElement[]): HTMLElement | null {
   return best;
 }
 
+export function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
+  if (!el) return false;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName !== 'INPUT') return false;
+  const t = (el as HTMLInputElement).type;
+  return !['checkbox', 'radio', 'button', 'submit', 'range', 'color', 'file', 'reset', 'image'].includes(t);
+}
+
+/**
+ * 电视上的输入框：方向键经过时先设为只读，避免输入法抢走遥控器方向键（焦点卡在输入框里出不来）；
+ * 按 OK 才真正进入编辑（见 beginTextEdit），离开或提交后恢复只读。
+ */
+const guarded = new WeakSet<HTMLElement>();
+export function guardTextField(el: HTMLInputElement | HTMLTextAreaElement): void {
+  if (el.dataset.tvEditing === '1') return;
+  if (!el.readOnly) {
+    el.readOnly = true;
+    el.dataset.tvReadonly = '1';
+  }
+  if (!guarded.has(el)) {
+    guarded.add(el);
+    el.addEventListener('blur', () => {
+      if (el.dataset.tvReadonly === '1' || el.dataset.tvEditing === '1') {
+        el.dataset.tvEditing = '';
+        el.readOnly = true;
+        el.dataset.tvReadonly = '1';
+      }
+    });
+  }
+}
+
+/** OK 键：解除只读并重新聚焦，弹出输入法 */
+export function beginTextEdit(el: HTMLInputElement | HTMLTextAreaElement): void {
+  if (el.dataset.tvReadonly !== '1') return;
+  el.dataset.tvEditing = '1';
+  el.readOnly = false;
+  el.blur();
+  el.dataset.tvEditing = '1';
+  el.readOnly = false;
+  el.focus({ preventScroll: true });
+  el.click();
+  try {
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+  } catch {
+    /* 部分类型不支持选区 */
+  }
+}
+
+/** 结束编辑：恢复只读并重新聚焦，让输入法收起、方向键回到导航 */
+export function endTextEdit(el: HTMLInputElement | HTMLTextAreaElement): void {
+  el.dataset.tvEditing = '';
+  el.readOnly = true;
+  el.dataset.tvReadonly = '1';
+  el.blur();
+  el.focus({ preventScroll: true });
+}
+
+export function isEditingText(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
+  return isTextField(el) && !el.readOnly;
+}
+
 /** 聚焦并滚到可见（只在元素不完整可见时才滚，避免画面乱跳） */
 export function focusAndReveal(el: HTMLElement): void {
   if (el.matches('[data-tv-focusable]') && !el.hasAttribute('tabindex')) el.tabIndex = -1;
+  if (isTextField(el)) guardTextField(el);
   el.focus({ preventScroll: true });
   const r = el.getBoundingClientRect();
   const margin = 48;

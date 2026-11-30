@@ -1,7 +1,18 @@
 'use client';
 
 import { useEffect } from 'react';
-import { currentScope, findNext, firstInViewport, focusableIn, focusAndReveal, type Direction } from '@/lib/tv-nav';
+import {
+  beginTextEdit,
+  currentScope,
+  endTextEdit,
+  findNext,
+  firstInViewport,
+  focusableIn,
+  focusAndReveal,
+  isEditingText,
+  isTextField,
+  type Direction,
+} from '@/lib/tv-nav';
 
 /**
  * 电视模式：遥控器方向键导航 + 焦点高亮 + 返回键 + 播放器遥控操作。
@@ -55,14 +66,6 @@ const KEY_DIR: Record<string, Direction> = {
   ArrowRight: 'right',
 };
 
-function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
-  if (!el) return false;
-  if (el.tagName === 'TEXTAREA') return true;
-  if (el.tagName !== 'INPUT') return false;
-  const t = (el as HTMLInputElement).type;
-  return !['checkbox', 'radio', 'button', 'submit', 'range', 'color', 'file'].includes(t);
-}
-
 function isNativelyActivated(el: Element): boolean {
   return ['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY'].includes(el.tagName);
 }
@@ -87,6 +90,11 @@ function sendEscape(): void {
 
 /** 返回键：退全屏 → 关弹窗/抽屉 → 后退一页 → 交给原生（退出 App） */
 function handleBack(): boolean {
+  const active = document.activeElement;
+  if (isEditingText(active)) {
+    endTextEdit(active);
+    return true;
+  }
   const art = playerInFullscreen();
   if (art) {
     art.fullscreenWeb = false;
@@ -202,7 +210,7 @@ export function TvMode() {
       const dir = KEY_DIR[e.key];
       if (dir) {
         // 文本框里左右键用来移动光标，光标在两端时才跳出
-        if (isTextField(active)) {
+        if (isEditingText(active)) {
           if (dir === 'left' || dir === 'right') {
             const el = active;
             const len = el.value.length;
@@ -224,6 +232,20 @@ export function TvMode() {
       // —— OK 键 ——
       if (e.key === 'Enter' && active && active !== document.body) {
         const el = active as HTMLElement;
+        // 只读状态的输入框：进入编辑、弹出输入法
+        if (isTextField(el) && el.readOnly && el.dataset.tvReadonly === '1') {
+          beginTextEdit(el);
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+        // 编辑中按回车（输入法的「搜索 / 完成」）：照常提交，随后收起输入法回到导航
+        if (isEditingText(el)) {
+          setTimeout(() => {
+            if (document.activeElement === el) endTextEdit(el);
+          }, 0);
+          return;
+        }
         if (el.matches('[data-tv-player]')) {
           const a = window.__ltvArt;
           if (a) {
@@ -248,7 +270,7 @@ export function TvMode() {
     // 在电视浏览器（无原生壳）里，Backspace 也当返回用
     const onBackspace = (e: KeyboardEvent) => {
       if (e.key !== 'Backspace' && e.key !== 'BrowserBack' && e.key !== 'GoBack') return;
-      if (isTextField(document.activeElement)) return;
+      if (isEditingText(document.activeElement)) return;
       if (handleBack()) e.preventDefault();
     };
     window.addEventListener('keydown', onBackspace);
