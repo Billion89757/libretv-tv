@@ -97,6 +97,25 @@ describe('applyChanges', () => {
   });
 });
 
+describe('共享设置', () => {
+  it('较新的设置整份覆盖，较旧的忽略', () => {
+    const doc = emptyDoc();
+    applyChanges(doc, { config: { data: { customAPIs: [{ key: 'a' }] }, updatedAt: NOW - 10 } }, NOW);
+    expect(applyChanges(doc, { config: { data: { customAPIs: [] }, updatedAt: NOW - 20 } }, NOW)).toBe(false);
+    expect(doc.config?.data.customAPIs).toEqual([{ key: 'a' }]);
+    applyChanges(doc, { config: { data: { customAPIs: [{ key: 'b' }] }, updatedAt: NOW - 5 } }, NOW);
+    expect(doc.config?.data.customAPIs).toEqual([{ key: 'b' }]);
+  });
+
+  it('非法设置被丢弃，读盘时保留合法设置', () => {
+    const doc = emptyDoc();
+    expect(applyChanges(doc, { config: { data: [] as never, updatedAt: NOW } }, NOW)).toBe(false);
+    expect(applyChanges(doc, { config: { data: {}, updatedAt: Number.NaN } }, NOW)).toBe(false);
+    const restored = normalizeDoc({ config: { data: { x: 1 }, updatedAt: 5 } });
+    expect(restored.config).toEqual({ data: { x: 1 }, updatedAt: 5 });
+  });
+});
+
 describe('normalizeDoc', () => {
   it('损坏数据回落为空文档', () => {
     expect(normalizeDoc('oops')).toEqual(emptyDoc());

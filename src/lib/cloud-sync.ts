@@ -2,6 +2,15 @@
 
 import type { Table } from 'dexie';
 import { db, MAX_HISTORY } from './db';
+import { useAppStore } from './store';
+import {
+  ackConfig,
+  applyRemoteConfig,
+  isConfigInitialized,
+  pendingConfig,
+  startConfigTracking,
+  type RemoteConfig,
+} from './config-sync';
 import {
   ackPending,
   markAllChanged,
@@ -33,6 +42,7 @@ interface RemoteDoc {
   progress: Record<string, Row>;
   favorites: Record<string, Row>;
   deleted: Record<string, number>;
+  config?: RemoteConfig;
   rev: number;
 }
 
@@ -159,13 +169,18 @@ async function doSync(opts: { keepalive?: boolean } = {}): Promise<void> {
   if (disabled) return;
   await seedIfNeeded();
   const pending = snapshotPending();
-  const changes = await buildChanges(pending);
+  const changes: Awaited<ReturnType<typeof buildChanges>> & { config?: RemoteConfig } = await buildChanges(pending);
+  const cfg = pendingConfig();
+  if (cfg) changes.config = cfg;
+  // 本机还没和服务器对齐过设置：要求返回完整文档
+  const sinceRev = isConfigInitialized() ? getRev() : -1;
+  const body = JSON.stringify({ changes, sinceRev });
   const res = await fetch('/api/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
-    keepalive: opts.keepalive && JSON.stringify(changes).length < 60_000,
-    body: JSON.stringify({ changes, sinceRev: getRev() }),
+    keepalive: opts.keepalive && body.length < 60_000,
+    body,
   });
   if (res.status === 404) {
     // 服务器关闭了同步：本次会话不再尝试
@@ -175,7 +190,12 @@ async function doSync(opts: { keepalive?: boolean } = {}): Promise<void> {
   if (!res.ok) throw new Error(`同步失败 ${res.status}`);
   const data = (await res.json()) as { rev: number; doc?: RemoteDoc };
   ackPending(pending);
-  if (data.doc) await applyRemote(data.doc);
+  if (cfg) ackConfig(cfg);
+  if (data.doc) {
+    await applyRemote(data.doc);
+    // 服务器还没有设置（第一台设备）：把本机设置推上去
+    if (applyRemoteConfig(data.doc.config)) again = true;
+  }
   setRev(data.rev);
 }
 
@@ -212,7 +232,16 @@ export function startCloudSync(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
   onLocalChange(schedulePush);
-  void syncNow();
+  let begun = false;
+  const begin = () => {
+    if (begun) return;
+    begun = true;
+    startConfigTracking(schedulePush);
+    void syncNow();
+  };
+  // 设置要等本地持久化状态恢复后再对比，否则会把出厂默认值当成修改
+  if (useAppStore.persist.hasHydrated()) begin();
+  else useAppStore.persist.onFinishHydration(() => begin());
   setInterval(() => {
     if (document.visibilityState === 'visible') void syncNow();
   }, PULL_INTERVAL_MS);

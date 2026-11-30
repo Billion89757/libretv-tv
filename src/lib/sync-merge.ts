@@ -11,11 +11,18 @@
 
 export type SyncTableName = 'history' | 'progress' | 'favorites';
 
+/** 共享设置（点播源 / 订阅 / 直播源等），整份「后写者胜」 */
+export interface SyncConfig {
+  data: Record<string, unknown>;
+  updatedAt: number;
+}
+
 export interface SyncDoc {
   history: Record<string, Record<string, unknown>>;
   progress: Record<string, Record<string, unknown>>;
   favorites: Record<string, Record<string, unknown>>;
   deleted: Record<string, number>;
+  config?: SyncConfig;
   rev: number;
 }
 
@@ -24,7 +31,11 @@ export interface SyncChanges {
   progress?: Record<string, unknown>[];
   favorites?: Record<string, unknown>[];
   deleted?: Record<string, number>;
+  config?: SyncConfig;
 }
+
+/** 共享设置序列化后的上限（订阅导入几十个源也远小于此） */
+const MAX_CONFIG_BYTES = 1024 * 1024;
 
 export const TABLES: SyncTableName[] = ['history', 'progress', 'favorites'];
 
@@ -115,6 +126,25 @@ export function applyChanges(doc: SyncDoc, changes: SyncChanges, now = Date.now(
     }
   }
 
+  const cfg = changes.config;
+  if (
+    cfg && typeof cfg === 'object' &&
+    cfg.data && typeof cfg.data === 'object' && !Array.isArray(cfg.data) &&
+    typeof cfg.updatedAt === 'number' && Number.isFinite(cfg.updatedAt) && cfg.updatedAt > 0
+  ) {
+    let size = Infinity;
+    try {
+      size = JSON.stringify(cfg.data).length;
+    } catch {
+      /* 不可序列化：丢弃 */
+    }
+    const stamp = Math.min(cfg.updatedAt, ceiling);
+    if (size <= MAX_CONFIG_BYTES && (!doc.config || doc.config.updatedAt < stamp)) {
+      doc.config = { data: cfg.data, updatedAt: stamp };
+      changed = true;
+    }
+  }
+
   if (changed) prune(doc, now);
   return changed;
 }
@@ -145,5 +175,9 @@ export function normalizeDoc(raw: unknown): SyncDoc {
   }
   if (r.deleted && typeof r.deleted === 'object') d.deleted = r.deleted;
   if (typeof r.rev === 'number' && Number.isFinite(r.rev)) d.rev = r.rev;
+  const c = r.config;
+  if (c && typeof c === 'object' && c.data && typeof c.data === 'object' && typeof c.updatedAt === 'number') {
+    d.config = { data: c.data, updatedAt: c.updatedAt };
+  }
   return d;
 }
