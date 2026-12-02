@@ -1,0 +1,172 @@
+name: 构建发布
+
+# 每次推送 main：检查测试 → 编译 APK → 构建 VPS 镜像（镜像内附带 APK 与 version.json，
+# 已安装的 App 从自己的服务器检查并下载更新）
+on:
+  push:
+    branches: ['main']
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 版本号：在旧版（1.0.x，versionCode 个位数）之上单调递增
+  VERSION_CODE: ${{ github.run_number }}00
+  VERSION_NAME: 1.1.${{ github.run_number }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: 检查与测试
+        run: |
+          set -o pipefail
+          (npm run typecheck && npm run lint && npm test) 2>&1 | tee test.log
+      - name: 失败时保存日志
+        if: failure()
+        run: |
+          cp test.log /tmp/t.log 2>/dev/null || echo "no log" > /tmp/t.log
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git switch --orphan logs-tmp
+          git rm -rf --quiet . || true
+          tail -c 200000 /tmp/t.log > test.log
+          git add test.log && git commit -m "test log" && git push -f origin logs-tmp:ci-logs-test
+
+  apk:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: 编译 APK
+        env:
+          DEFAULT_SERVER_URL: ${{ vars.SERVER_URL || 'http://107.172.212.214:28090' }}
+        run: |
+          set -o pipefail
+          gradle -p android :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: 生成 version.json
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/LibreTV.apk
+          NOTES=$(git log -1 --format=%s | head -c 200)
+          python3 - "$NOTES" <<'PY'
+          import json, os, sys
+          json.dump({
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "versionName": os.environ["VERSION_NAME"],
+              "url": "/app/LibreTV.apk",
+              "size": os.path.getsize("dist/LibreTV.apk"),
+              "notes": sys.argv[1],
+          }, open("dist/version.json", "w"), ensure_ascii=False)
+          PY
+          cat dist/version.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: dist/
+
+      - name: 发布到 Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/LibreTV.apk "dist/LibreTV-${VERSION_NAME}.apk"
+          gh release create "v${VERSION_NAME}" "dist/LibreTV-${VERSION_NAME}.apk" \
+            --title "LibreTV ${VERSION_NAME}" \
+            --notes "手机、电视通用；已安装 1.1 及以上版本的设备会自动提示更新。"
+
+      - name: 同步到 apk 分支
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          cp dist/LibreTV.apk dist/version.json /tmp/
+          git switch --orphan apk-tmp
+          git rm -rf --quiet . || true
+          cp /tmp/LibreTV.apk LibreTV-TV-latest.apk
+          cp /tmp/version.json version.json
+          echo "${VERSION_NAME}" > VERSION
+          git add LibreTV-TV-latest.apk version.json VERSION
+          git commit -m "APK ${VERSION_NAME}"
+          git push -f origin apk-tmp:apk
+
+      - name: 失败时保存日志
+        if: failure()
+        run: |
+          cp build.log /tmp/android-build.log 2>/dev/null || echo "no log" > /tmp/android-build.log
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git switch --orphan ci-logs-tmp
+          git rm -rf --quiet . || true
+          tail -c 200000 /tmp/android-build.log > android-build.log
+          git add android-build.log
+          git commit -m "android build log"
+          git push -f origin ci-logs-tmp:ci-logs-android
+
+  image:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 放入 APK（随镜像发布，App 从 /app/ 检查更新）
+        uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: public/app
+
+      - name: 镜像名（GHCR 要求小写）
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.name.outputs.image }}:latest
+            ${{ steps.name.outputs.image }}:${{ env.VERSION_NAME }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 完成标记
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git switch --orphan done-tmp
+          git rm -rf --quiet . || true
+          echo "${{ steps.name.outputs.image }}:latest ${VERSION_NAME}" > IMAGE
+          git add IMAGE && git commit -m "image ${VERSION_NAME}" && git push -f origin done-tmp:image-status

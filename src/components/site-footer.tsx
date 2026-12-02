@@ -86,9 +86,29 @@ function UpdateTip({ update }: { update: UpstreamUpdate | null }) {
 }
 
 /** 全站统一页脚：仓库链接 + 版本号（悬停显示上游更新检测结果） */
+/** 不在 App 里的安卓浏览器：页脚给出 App 下载链接（APK 随服务器镜像一起发布） */
+function useShowAppDownload(): boolean {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const ua = navigator.userAgent;
+    if (!/Android/i.test(ua) || /LibreTVBox|LibreTVApp/i.test(ua)) return;
+    let cancelled = false;
+    fetch('/app/version.json', { cache: 'no-store' })
+      .then((r) => {
+        if (!cancelled && r.ok) setShow(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return show;
+}
+
 export function SiteFooter() {
   const { version } = useAuth();
   const upstreamUpdate = useUpstreamUpdate(version);
+  const showApp = useShowAppDownload();
   return (
     <footer className="border-t border-line py-4">
       <p className="text-center text-xs text-faint">
@@ -103,6 +123,14 @@ export function SiteFooter() {
         </a>
         {' · '}
         AGPL-3.0 License
+        {showApp && (
+          <>
+            {' · '}
+            <a href="/app/LibreTV.apk" className="text-accent hover:underline" download>
+              下载安卓 App
+            </a>
+          </>
+        )}
       </p>
     </footer>
   );

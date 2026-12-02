@@ -21,3 +21,6 @@ android/local.properties
 data/
 
 !deploy/.env.example
+
+# CI 生成的安卓安装包（随镜像发布）
+public/app/

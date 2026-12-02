@@ -41,7 +41,7 @@ declare global {
     __ltvArt?: ArtLike | null;
     /** 原生壳的返回键回调：返回 true 表示网页已处理 */
     __ltvTvBack?: () => boolean;
-    LibreTVBox?: { exitApp?: () => void };
+    LibreTVBox?: { exitApp?: () => void; openMenu?: () => void; checkUpdate?: () => void; version?: () => string };
   }
 }
 

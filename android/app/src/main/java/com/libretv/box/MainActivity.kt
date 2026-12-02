@@ -3,6 +3,10 @@ package com.libretv.box
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.UiModeManager
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -52,14 +56,41 @@ class MainActivity : Activity() {
 
     private val prefs by lazy { getSharedPreferences("libretv", MODE_PRIVATE) }
     private val interceptor = MediaInterceptor { serverUrl()?.let { Uri.parse(it).host } }
+    private val updater by lazy { Updater(this) { serverUrl() } }
+
+    /** 电视还是手机：菜单里可手动指定，默认自动识别 */
+    private val isTv: Boolean by lazy {
+        when (prefs.getString(KEY_UI_MODE, "auto")) {
+            "tv" -> true
+            "phone" -> false
+            else -> detectTv()
+        }
+    }
+
+    private fun detectTv(): Boolean {
+        val ui = getSystemService(UI_MODE_SERVICE) as? UiModeManager
+        if (ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
+        val pm = packageManager
+        if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
+        // 没有触摸屏的设备（电视盒子、部分国产电视）按电视处理
+        return !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (isTv) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            // 手机：跟随系统旋转，显示状态栏
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
         root = FrameLayout(this).apply { setBackgroundColor(BG) }
         setContentView(root)
         val url = serverUrl()
         if (url == null) showSetup(null) else showWeb(url)
+        // 检查更新在 onResume 里做（每 3 小时最多一次）
     }
 
     private fun serverUrl(): String? {
@@ -93,7 +124,9 @@ class MainActivity : Activity() {
             useWideViewPort = true
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
-            userAgentString = "$userAgentString LibreTVBox/${BuildConfig.VERSION_NAME}"
+            // 网页据此切换电视模式（遥控器导航）；手机 App 用另一个标记，保持触屏界面
+            val tag = if (isTv) "LibreTVBox" else "LibreTVApp"
+            userAgentString = "$userAgentString $tag/${BuildConfig.VERSION_NAME}"
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
@@ -126,6 +159,15 @@ class MainActivity : Activity() {
                 customCallback = callback
                 root.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
                 webView?.visibility = View.GONE
+                if (!isTv) {
+                    // 手机全屏播放：转横屏并隐藏系统栏
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                }
             }
 
             override fun onHideCustomView() {
@@ -135,6 +177,11 @@ class MainActivity : Activity() {
                 customCallback?.onCustomViewHidden()
                 customCallback = null
                 webView?.requestFocus()
+                if (!isTv) {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = 0
+                }
             }
 
             // 去掉 WebView 视频加载前默认的灰色播放图标
@@ -180,7 +227,7 @@ class MainActivity : Activity() {
             background = rounded(Color.parseColor("#1E293B"), Color.parseColor("#3B82F6"))
             setSelection(text.length)
         }
-        panel.addView(input, LinearLayout.LayoutParams(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        panel.addView(input, LinearLayout.LayoutParams(minOf(dp(560), resources.displayMetrics.widthPixels - dp(96)), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(20)
         })
 
@@ -276,7 +323,15 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val items = arrayOf("打开设置（视频源）", "我的收藏", "观看历史", "刷新页面", "修改服务器地址", "清除网页缓存", "退出")
+        val modeLabel = when (prefs.getString(KEY_UI_MODE, "auto")) {
+            "tv" -> "电视"
+            "phone" -> "手机"
+            else -> "自动（当前识别为${if (detectTv()) "电视" else "手机"}）"
+        }
+        val items = arrayOf(
+            "打开设置（视频源）", "我的收藏", "观看历史", "刷新页面", "修改服务器地址", "清除网页缓存", "退出",
+            "检查更新", "界面模式：$modeLabel",
+        )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("LibreTV ${BuildConfig.VERSION_NAME}")
             .setItems(items) { _, which ->
@@ -292,6 +347,25 @@ class MainActivity : Activity() {
                         webView?.reload()
                     }
                     6 -> finish()
+                    7 -> updater.check(manual = true)
+                    8 -> chooseUiMode()
+                }
+            }
+            .show()
+    }
+
+    private fun chooseUiMode() {
+        val values = arrayOf("auto", "tv", "phone")
+        val labels = arrayOf("自动识别", "电视（遥控器操作）", "手机（触屏操作）")
+        val current = values.indexOf(prefs.getString(KEY_UI_MODE, "auto")).coerceAtLeast(0)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("界面模式")
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                dialog.dismiss()
+                if (values[which] != prefs.getString(KEY_UI_MODE, "auto")) {
+                    prefs.edit().putString(KEY_UI_MODE, values[which]).apply()
+                    Toast.makeText(this, "已切换，正在重新打开", Toast.LENGTH_SHORT).show()
+                    recreate()
                 }
             }
             .show()
@@ -321,6 +395,13 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
+
+        /** 手机上没有菜单键：网页里的「App 设置」调用它 */
+        @JavascriptInterface
+        fun openMenu() = runOnUiThread { showMenu() }
+
+        @JavascriptInterface
+        fun checkUpdate() = runOnUiThread { updater.check(manual = true) }
     }
 
     // —— 生命周期 ——
@@ -328,6 +409,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         webView?.onResume()
+        updater.onResume()
+        if (::root.isInitialized) updater.check()
     }
 
     override fun onPause() {
@@ -387,7 +470,7 @@ class MainActivity : Activity() {
             else rounded(Color.parseColor("#1E293B"), Color.TRANSPARENT)
         }
         setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(dp(360), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        layoutParams = LinearLayout.LayoutParams(minOf(dp(360), resources.displayMetrics.widthPixels - dp(96)), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(16)
         }
     }
@@ -408,6 +491,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val KEY_SERVER = "server_url"
+        private const val KEY_UI_MODE = "ui_mode"
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private val BG = Color.parseColor("#0B101A")
     }

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ThemeToggle } from './theme';
 import { SourceManagerDrawer } from './source-manager';
@@ -22,6 +22,11 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const { user, logout } = useAuth();
+  // 在安卓 App 里：提供「App 设置」入口（手机没有遥控器菜单键）
+  const [inApp, setInApp] = useState(false);
+  useEffect(() => {
+    setInApp(typeof window !== 'undefined' && typeof window.LibreTVBox?.openMenu === 'function');
+  }, []);
   /** 移动端（<sm）折叠菜单：窄屏放不下 5 个导航项 + 3 个图标按钮 */
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -125,6 +130,11 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
             <IconButton label="设置" onClick={() => setSettingsOpen(true)}>
               <Icon name="gear" />
             </IconButton>
+            {inApp && (
+              <IconButton label="App 设置" onClick={() => window.LibreTVBox?.openMenu?.()}>
+                <Icon name="menu" />
+              </IconButton>
+            )}
             {user && (
               <button
                 type="button"
@@ -192,6 +202,17 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
               >
                 我的收藏
               </MenuAction>
+              {inApp && (
+                <MenuAction
+                  icon="gear"
+                  onClick={() => {
+                    closeMenu();
+                    window.LibreTVBox?.openMenu?.();
+                  }}
+                >
+                  App 设置 / 检查更新
+                </MenuAction>
+              )}
               {user && (
                 <MenuAction
                   icon="undo"

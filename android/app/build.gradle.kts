@@ -4,6 +4,9 @@ plugins {
 }
 
 val runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+// 发布流程传入的版本号（单调递增，应用内更新据此判断新旧）
+val versionCodeEnv = System.getenv("VERSION_CODE")?.toIntOrNull() ?: runNumber
+val versionNameEnv = System.getenv("VERSION_NAME") ?: "1.0.$runNumber"
 // 构建时写入默认服务器地址（GitHub 仓库变量 SERVER_URL），电视上就不用手输
 val defaultServer = (System.getenv("DEFAULT_SERVER_URL") ?: "").trim().replace("\"", "")
 
@@ -15,8 +18,8 @@ android {
         applicationId = "com.libretv.box"
         minSdk = 21
         targetSdk = 35
-        versionCode = runNumber
-        versionName = "1.0.$runNumber"
+        versionCode = versionCodeEnv
+        versionName = versionNameEnv
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServer\"")
     }
 
