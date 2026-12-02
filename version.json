@@ -1,0 +1,1 @@
+{"versionCode": 200, "versionName": "1.1.2", "url": "/app/LibreTV.apk", "size": 86303, "notes": "ci: 镜像只构建 amd64，避免 QEMU 下编译偶发失败"}
