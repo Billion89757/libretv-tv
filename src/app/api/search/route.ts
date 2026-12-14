@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
-import { cmsRequestHeaders, filterAdultResults, filterRelevantResults, normalizeTitle, parseSearchList } from '@/lib/cms-parser';
+import {
+  cmsRequestHeaders,
+  filterAdultResults,
+  filterRelevantResults,
+  isAdultFilterEnforced,
+  looksLikeAdultSource,
+  normalizeTitle,
+  parseSearchList,
+} from '@/lib/cms-parser';
 import { fetchUpstream, getCache, setCache } from '@/lib/fetch-utils';
 import { checkUpstreamAllowed } from '@/lib/ssrf';
 import type { SearchResponse, SearchStreamEvent, SourceConfig, SourceSearchOutcome } from '@/lib/types';
@@ -206,8 +214,15 @@ export async function POST(req: Request) {
   if (!Array.isArray(body.sources) || body.sources.length === 0) {
     return NextResponse.json({ error: '请至少选择一个点播源' }, { status: 400 });
   }
-  const sources = body.sources.slice(0, 50);
-  const filterAdult = body.filterAdult !== false;
+  // 服务器强制成人过滤（默认）：设备端关掉开关也无效，成人源直接不参与搜索
+  const enforced = isAdultFilterEnforced();
+  const sources = body.sources
+    .filter((s) => !enforced || (!s.isAdult && !looksLikeAdultSource(s.name)))
+    .slice(0, 50);
+  if (sources.length === 0) {
+    return NextResponse.json({ error: '没有可用的点播源（成人源已被服务器过滤）' }, { status: 400 });
+  }
+  const filterAdult = enforced || body.filterAdult !== false;
 
   const cacheKey = searchCacheKey(wd, sources, filterAdult);
   const cached = getCache<SearchResponse>(cacheKey);

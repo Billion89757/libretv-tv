@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { checkUpstreamAllowed, isValidProxyUrl } from './ssrf';
 import { fetchUpstream } from './fetch-utils';
 import { parseSubscriptionJson, parseSubscriptionPayload } from './tvbox-parser';
+import { isAdultFilterEnforced, looksLikeAdultSource } from './cms-parser';
 import type { LiveSourceConfig, SourceConfig } from './types';
 
 /**
@@ -67,6 +68,8 @@ async function refresh(urls: string[]): Promise<Cache> {
     }
     okCount++;
     for (const s of r.value.sources) {
+      // 服务器强制成人过滤时，成人源（标记了 isAdult 或名字像成人站）不下发
+      if (isAdultFilterEnforced() && (s.isAdult || looksLikeAdultSource(s.name))) continue;
       const u = s.url.replace(/\/+$/, '');
       if (!isValidProxyUrl(u) || seenVod.has(u)) continue;
       seenVod.add(u);

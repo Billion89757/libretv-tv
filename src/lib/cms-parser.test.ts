@@ -250,3 +250,17 @@ describe('filterRelevantResults', () => {
     ], '赛博朋克：边缘行者 2')).toEqual([relevant]);
   });
 });
+
+describe('成人内容识别（扩充）', () => {
+  it('分类名、番号标题、源名称', async () => {
+    const { isAdultContent, looksLikeAdultSource, filterAdultResults } = await import('./cms-parser');
+    expect(isAdultContent('国产精品')).toBe(true);
+    expect(isAdultContent('三级片')).toBe(true);
+    expect(isAdultContent('国产剧')).toBe(false);
+    expect(isAdultContent('日韩剧', 'SSIS-123 某某')).toBe(true);
+    expect(isAdultContent('电影', '后会友期')).toBe(false);
+    expect(looksLikeAdultSource('91资源')).toBe(true);
+    expect(looksLikeAdultSource('量子资源')).toBe(false);
+    expect(filterAdultResults([{ name: 'a', typeName: '剧集', isAdult: true }, { name: 'b', typeName: '剧集' }], true)).toHaveLength(1);
+  });
+});

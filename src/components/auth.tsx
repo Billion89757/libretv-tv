@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, onUnauthorized, STATUS_QUERY_KEY } from '@/lib/client-api';
 import { applyEnvPresets } from '@/lib/subscription-sync';
 import { isCloudSyncStarted, startCloudSync } from '@/lib/cloud-sync';
+import { useAppStore } from '@/lib/store';
 import { lastUsername, prepareAccount, rememberUsername } from '@/lib/account';
 import type { AuthStatusResponse } from '@/lib/types';
 import { useToast } from './toast';
@@ -26,6 +27,8 @@ interface AuthContextValue {
   version: string | null;
   /** 当前登录的账号 */
   user: string | null;
+  /** 服务器强制成人内容过滤 */
+  adultFilterEnforced: boolean;
   openLogin: () => void;
   logout: () => Promise<void>;
 }
@@ -36,6 +39,7 @@ const AuthContext = createContext<AuthContextValue>({
   setupRequired: false,
   version: null,
   user: null,
+  adultFilterEnforced: false,
   openLogin: () => {},
   logout: async () => {},
 });
@@ -48,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [checked, setChecked] = useState(false);
   const [verified, setVerified] = useState(false);
   const [user, setUser] = useState<string | null>(null);
+  const [adultFilterEnforced, setAdultFilterEnforced] = useState(false);
   // 登录确认后：先按账号整理本机数据，再启动云同步（播放记录 / 进度 / 收藏 / 源设置）
   useEffect(() => {
     if (!verified || !user) return;
@@ -80,6 +85,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setVerified(s.verified);
         setUser(s.user ?? null);
+        setAdultFilterEnforced(s.adultFilterEnforced === true);
+        // 服务器强制过滤时，本机开关也保持开启（顺带取消勾选成人源）
+        if (s.adultFilterEnforced && !useAppStore.getState().yellowFilter) {
+          useAppStore.getState().updateSettings({ yellowFilter: true });
+        }
         setSetupRequired(!s.passwordRequired);
         setVersion(s.version);
         setChecked(true);
@@ -143,7 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [toast, queryClient]);
 
   return (
-    <AuthContext.Provider value={{ checked, verified, setupRequired, version, user, openLogin, logout }}>
+    <AuthContext.Provider value={{ checked, verified, setupRequired, version, user, adultFilterEnforced, openLogin, logout }}>
       {children}
       {modalOpen && (
         <LoginModal

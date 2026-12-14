@@ -126,6 +126,8 @@ describe('POST /api/search', () => {
   });
 
   it.each([true, false])('逐源、最终与缓存结果使用相同过滤规则（成人过滤：%s）', async (filterAdult) => {
+    // 关闭服务器强制过滤，验证设备端开关本身的行为
+    process.env.ADULT_FILTER = 'off';
     const sources: SourceConfig[] = [
       { key: 'good', name: '有效源', url: `https://cms.example.com/consistent-${filterAdult}` },
       { key: 'bad', name: '失败源', url: `https://cms.example.com/failed-${filterAdult}` },
@@ -210,5 +212,17 @@ describe('POST /api/search', () => {
     });
     const unauthorized = await POST(noCookie);
     expect(unauthorized.status).toBe(401);
+  });
+
+  it('服务器强制过滤时忽略设备端关闭，且跳过成人源', async () => {
+    delete process.env.ADULT_FILTER;
+    const res = await POST(
+      makeRequest({
+        wd: '测试剧',
+        sources: [{ key: 'adult', name: '福利资源', url: 'https://cms.example.com/adult-only', isAdult: true }],
+        filterAdult: false,
+      })
+    );
+    expect(res.status).toBe(400);
   });
 });

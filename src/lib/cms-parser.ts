@@ -150,21 +150,49 @@ export function parseDetailPageHtml(
   };
 }
 
-/** 敏感分类过滤（成人内容过滤，关键词与旧版保持一致） */
+/** 敏感分类过滤（成人内容过滤）：分类名包含以下任一关键词即视为成人内容 */
 const ADULT_KEYWORDS = [
   '伦理片', '福利', '倫理片', '福利片', '日本伦理', '日本福利', '日本福利片', '日本伦理片', '擦边短剧', '擦边', '韩国伦理','里番动漫', '门事件', '萝莉少女', '制服诱惑', '国产传媒',
   'cosplay', '黑丝诱惑', '无码', '日本无码', '有码', '日本有码', 'SWAG',
   '网红主播', '色情片', '同性片', '福利视频', '无码高清', '有码高清', '91视频', '自拍偷拍', 'mini传媒', '福利片',
+  // 补充：成人站常见分类名
+  '成人', '情色', '色情', '三级', '倫理', '伦理', '写真', '女优', '人妻', '乱伦', '偷拍', '自拍', '巨乳', '熟女',
+  '强奸', '调教', '丝袜', '性爱', '做爱', '啪啪', '探花', '主播', '国产精品', '中文字幕', '日韩精品', '欧美精品',
+  '亚洲精品', '精品推荐', '变态', '口交', '肛交', '捆绑', '美乳', '美腿', '无圣光', '麻豆', '果冻传媒', '天美传媒',
+  '蜜桃传媒', '精东影业', '星空传媒', '乌鸦传媒', '91制片', '抖阴', '黄色', 'AV', '里番', '18禁', '18+',
 ];
 
-export function isAdultContent(typeName: string | undefined): boolean {
-  if (!typeName) return false;
-  return ADULT_KEYWORDS.some((k) => typeName.includes(k));
+/** 标题里的成人特征：日本 AV 番号（如 SSIS-123）及少量高确定性词 */
+const ADULT_TITLE_PATTERNS = [/\b[A-Z]{2,6}-\d{3,5}\b/, /无码|有码|中出|av女优|成人版|18禁/i];
+
+export function isAdultContent(typeName: string | undefined, title?: string): boolean {
+  if (typeName && ADULT_KEYWORDS.some((k) => typeName.includes(k))) return true;
+  if (title && ADULT_TITLE_PATTERNS.some((re) => re.test(title))) return true;
+  return false;
 }
 
-export function filterAdultResults<T extends { typeName?: string }>(items: T[], enabled: boolean): T[] {
+/** 源名称看起来是成人站（订阅里没标 isAdult 的成人源） */
+const ADULT_SOURCE_NAME = /成人|福利|伦理|情色|色站|黄站|18禁|18\+|av|麻豆|老司机|撸|色播|AV|sex|porn|jav|91/i;
+export function looksLikeAdultSource(name: string | undefined): boolean {
+  return !!name && ADULT_SOURCE_NAME.test(name);
+}
+
+/**
+ * 服务器强制过滤（ADULT_FILTER，默认 strict）：
+ * strict 时不管设备上的「成人内容过滤」开关如何都过滤，成人源也不参与搜索；
+ * 设为 off 时由各设备自己的开关决定（上游原有行为）。
+ */
+export function isAdultFilterEnforced(): boolean {
+  const v = (process.env.ADULT_FILTER || 'strict').toLowerCase();
+  return v !== 'off' && v !== '0' && v !== 'false';
+}
+
+export function filterAdultResults<T extends { typeName?: string; name?: string; isAdult?: boolean }>(
+  items: T[],
+  enabled: boolean
+): T[] {
   if (!enabled) return items;
-  return items.filter((item) => !isAdultContent(item.typeName));
+  return items.filter((item) => !item.isAdult && !isAdultContent(item.typeName, item.name));
 }
 
 /**

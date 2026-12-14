@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.util.TypedValue
@@ -18,6 +19,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -88,6 +90,17 @@ class MainActivity : Activity() {
         }
         root = FrameLayout(this).apply { setBackgroundColor(BG) }
         setContentView(root)
+        // Android 15 起应用默认铺满全屏（edge-to-edge）：按系统栏 / 刘海 / 输入法留出边距，
+        // 否则网页顶部被状态栏挡住、底部被导航栏挡住。全屏播放隐藏系统栏时边距自动归零。
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener { v, insets ->
+                val i = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
+                )
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+                insets
+            }
+        }
         val url = serverUrl()
         if (url == null) showSetup(null) else showWeb(url)
         // 检查更新在 onResume 里做（每 3 小时最多一次）

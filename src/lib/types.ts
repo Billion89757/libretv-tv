@@ -131,6 +131,8 @@ export interface AuthStatusResponse {
   verified: boolean;
   /** 当前登录的账号 */
   user?: string | null;
+  /** 服务器强制成人内容过滤（设备端开关无效） */
+  adultFilterEnforced?: boolean;
   version: string;
   /** 部署者通过 DEFAULT_SOURCES 环境变量预置的采集站（未配置时为空数组） */
   defaultSources: SourceConfig[];

@@ -6,6 +6,7 @@ import { getEnvSubscriptions } from '@/lib/env-subscriptions';
 import { getEnvRecommendSource } from '@/lib/env-recommend-source';
 import { getEnvImageMode } from '@/lib/env-image-mode';
 import { getServerSubscriptionSources } from '@/lib/server-subscriptions';
+import { isAdultFilterEnforced } from '@/lib/cms-parser';
 
 export const runtime = 'nodejs';
 
@@ -21,6 +22,8 @@ export async function GET(req: Request) {
     verified,
     // 当前登录的账号（同一账号的设备之间同步数据）
     user,
+    // 服务器强制成人内容过滤：设备端开关无效
+    adultFilterEnforced: isAdultFilterEnforced(),
     // 构建时由 next.config.ts 从 package.json 注入
     version: process.env.APP_VERSION || 'dev',
     // 部署者通过 DEFAULT_SOURCES 预置的采集站

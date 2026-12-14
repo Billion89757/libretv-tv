@@ -749,15 +749,21 @@ function CustomProxyInput() {
 
 function HomePanel() {
   const store = useAppStore();
+  const { adultFilterEnforced } = useAuth();
   return (
     <section>
       <SectionTitle title="首页与内容过滤" />
       <div className="space-y-3">
         <ToggleRow
           label="成人内容过滤"
-          description="过滤“伦理片”等分类的结果"
-          checked={store.yellowFilter}
-          onChange={(v) => store.updateSettings({ yellowFilter: v })}
+          description={
+            adultFilterEnforced ? '服务器已强制开启，成人源和成人内容不会出现在搜索结果里' : '过滤“伦理片”等分类的结果'
+          }
+          checked={adultFilterEnforced || store.yellowFilter}
+          onChange={(v) => {
+            if (adultFilterEnforced) return;
+            store.updateSettings({ yellowFilter: v });
+          }}
         />
         <ToggleRow
           label="首页推荐"
