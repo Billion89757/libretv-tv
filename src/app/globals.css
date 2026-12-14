@@ -223,7 +223,8 @@ body {
 html.tv-mode *:focus-visible,
 html.tv-mode *:focus {
   outline: 4px solid #60a5fa !important;
-  outline-offset: 2px;
+  /* 描在内侧：滚动容器（选集列表等）边缘的元素外框不会被裁掉 */
+  outline-offset: -3px;
   box-shadow: 0 0 0 8px rgba(96, 165, 250, 0.35);
   border-radius: 0.5rem;
 }
@@ -233,15 +234,28 @@ html.tv-mode [role='alertdialog']:focus {
   outline: none !important;
   box-shadow: none;
 }
-/* 卡片：外框画在内侧，避免被列表容器裁掉看不见 */
-html.tv-mode [role='button']:focus,
+/* 卡片：用覆盖在最上层的伪元素描边——卡片内的海报、背景会盖住普通 outline，
+   远处看不出选中的是哪张 */
+html.tv-mode [role='button']:focus {
+  outline: none !important;
+  box-shadow: none;
+}
+html.tv-mode [role='button']:focus:not([class*='absolute']):not([class*='fixed']) {
+  position: relative;
+}
+html.tv-mode [role='button']:focus::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 4px solid #60a5fa;
+  border-radius: inherit;
+  box-shadow: inset 0 0 22px rgba(96, 165, 250, 0.45);
+  pointer-events: none;
+  z-index: 30;
+}
 html.tv-mode [data-tv-player]:focus {
   outline-offset: -4px;
   box-shadow: none;
-}
-html.tv-mode [role='button']:focus {
-  transform: scale(1.04);
-  transition: transform 120ms ease-out;
 }
 /* 输入框聚焦但未进入编辑（只读）：提示按 OK 输入 */
 html.tv-mode input[data-tv-readonly='1']:read-only:focus {
@@ -254,4 +268,10 @@ html.tv-mode .group:focus-within .opacity-0 {
 /* 电视上不需要的移动端触控提示 */
 html.tv-mode .tv-hide {
   display: none !important;
+}
+.tv-only {
+  display: none;
+}
+html.tv-mode .tv-only {
+  display: inline;
 }

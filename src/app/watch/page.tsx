@@ -476,7 +476,8 @@ function WatchContent() {
               </div>
             )}
             <p className="hidden md:block text-[10px] text-faint mt-3 leading-relaxed">
-              快捷键：空格 播放/暂停 · ←/→ 快退/快进 5s · ↑/↓ 音量 · F 全屏 · Alt+←/→ 切换集数
+              <span className="tv-only">遥控器：OK 播放 / 暂停 · ←/→ 快退快进 10 秒 · ↓ 或返回键 退出全屏 · 在播放框上按 OK 回到全屏</span>
+              <span className="tv-hide">快捷键：空格 播放/暂停 · ←/→ 快退/快进 5s · ↑/↓ 音量 · F 全屏 · Alt+←/→ 切换集数</span>
             </p>
           </aside>
         </div>

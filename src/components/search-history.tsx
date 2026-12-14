@@ -41,8 +41,19 @@ export function useSearchHistory(input: string) {
     const onPointerDown = (e: PointerEvent) => {
       if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
     };
+    // 焦点移出（电视遥控器 / 键盘 Tab）也收起：否则下拉一直盖在下方内容上
+    const onFocusIn = (e: FocusEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+        setActiveIndex(-1);
+      }
+    };
     document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('focusin', onFocusIn);
+    };
   }, [visible]);
 
   const close = () => {
@@ -79,7 +90,11 @@ export function useSearchHistory(input: string) {
     });
   };
 
-  const onFocus = () => {
+  const onFocus = (e?: { currentTarget?: EventTarget | null }) => {
+    // 电视遥控器只是「经过」输入框（只读态，见 tv-nav guardTextField）时不展开，
+    // 按 OK 进入输入后才展开，避免下拉一直盖住下方内容
+    const el = e?.currentTarget as HTMLInputElement | null | undefined;
+    if (el && el.readOnly && el.dataset?.tvReadonly === '1') return;
     setOpen(true);
     history.refetch();
   };

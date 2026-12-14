@@ -16,11 +16,6 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # 版本号：在旧版（1.0.x，versionCode 个位数）之上单调递增
-  VERSION_CODE: ${{ github.run_number }}00
-  VERSION_NAME: 1.1.${{ github.run_number }}
-
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -53,6 +48,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 版本号只随 android/ 的改动递增：只改网页时 App 不会收到「更新」提示
+      - name: 计算 App 版本号
+        run: |
+          N=$(git rev-list --count HEAD -- android/)
+          echo "VERSION_CODE=$((N * 100))" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=1.2.${N}" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -72,7 +76,7 @@ jobs:
         run: |
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk dist/LibreTV.apk
-          NOTES=$(git log -1 --format=%s | head -c 200)
+          NOTES=$(git log -1 --format=%s -- android/ | head -c 200)
           python3 - "$NOTES" <<'PY'
           import json, os, sys
           json.dump({
@@ -94,6 +98,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "v${VERSION_NAME}" >/dev/null 2>&1; then
+            echo "App 版本未变化（${VERSION_NAME}），跳过发布"
+            exit 0
+          fi
           cp dist/LibreTV.apk "dist/LibreTV-${VERSION_NAME}.apk"
           gh release create "v${VERSION_NAME}" "dist/LibreTV-${VERSION_NAME}.apk" \
             --title "LibreTV ${VERSION_NAME}" \
@@ -158,7 +166,7 @@ jobs:
           push: true
           tags: |
             ${{ steps.name.outputs.image }}:latest
-            ${{ steps.name.outputs.image }}:${{ env.VERSION_NAME }}
+            ${{ steps.name.outputs.image }}:${{ github.run_number }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -168,5 +176,5 @@ jobs:
           git config user.email "github-actions@users.noreply.github.com"
           git switch --orphan done-tmp
           git rm -rf --quiet . || true
-          echo "${{ steps.name.outputs.image }}:latest ${VERSION_NAME}" > IMAGE
-          git add IMAGE && git commit -m "image ${VERSION_NAME}" && git push -f origin done-tmp:image-status
+          echo "${{ steps.name.outputs.image }}:latest run ${GITHUB_RUN_NUMBER}" > IMAGE
+          git add IMAGE && git commit -m "image run ${GITHUB_RUN_NUMBER}" && git push -f origin done-tmp:image-status

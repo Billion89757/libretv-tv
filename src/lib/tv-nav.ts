@@ -51,11 +51,40 @@ export function currentScope(): ParentNode {
   return alert ?? dialogs.pop() ?? document;
 }
 
+/**
+ * 真正能拿到焦点的元素：原生可聚焦（tabIndex ≥ 0）或显式标记 data-tv-focusable。
+ * 只有 role="option" 之类语义、却没有 tabindex 的元素 focus() 会静默失败，
+ * 若当成候选，方向键会「选中」它却移不动焦点，看起来就是卡住了。
+ */
+function canFocus(el: HTMLElement): boolean {
+  return el.tabIndex >= 0 || el.hasAttribute('data-tv-focusable');
+}
+
+/**
+ * 被浮层（下拉、弹出菜单等绝对/固定定位元素）盖住的元素不可导航：
+ * 否则方向键会把焦点移到「看不见」的元素上。吸顶的顶栏（sticky）不算浮层，
+ * 长列表滚动时被顶栏暂时盖住的条目仍可导航（聚焦后会滚到可见处）。
+ */
+function coveredByFloatingLayer(el: HTMLElement, rect: DOMRect): boolean {
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+  const top = document.elementFromPoint(x, y);
+  if (!top || el.contains(top) || top.contains(el)) return false;
+  for (let n: Element | null = top; n && n !== document.body; n = n.parentElement) {
+    if (n.contains(el)) return false;
+    const pos = getComputedStyle(n).position;
+    if (pos === 'absolute' || pos === 'fixed') return true;
+  }
+  return false;
+}
+
 export function focusableIn(scope: ParentNode): HTMLElement[] {
   const out: HTMLElement[] = [];
   for (const el of Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE))) {
+    if (!canFocus(el)) continue;
     const rect = el.getBoundingClientRect();
-    if (isVisible(el, rect)) out.push(el);
+    if (isVisible(el, rect) && !coveredByFloatingLayer(el, rect)) out.push(el);
   }
   return out;
 }
@@ -100,20 +129,22 @@ export function score(from: Rect, to: Rect, dir: Direction): number | null {
   return primary + secondary * 2;
 }
 
-export function findNext(current: HTMLElement | null, candidates: HTMLElement[], dir: Direction): HTMLElement | null {
-  if (!current) return null;
+/** 该方向上的候选，按距离从近到远 */
+export function rankInDirection(current: HTMLElement, candidates: HTMLElement[], dir: Direction): HTMLElement[] {
   const from = current.getBoundingClientRect();
-  let best: HTMLElement | null = null;
-  let bestScore = Infinity;
+  const scored: { el: HTMLElement; s: number }[] = [];
   for (const c of candidates) {
     if (c === current || c.contains(current) || current.contains(c)) continue;
     const s = score(from, c.getBoundingClientRect(), dir);
-    if (s !== null && s < bestScore) {
-      bestScore = s;
-      best = c;
-    }
+    if (s !== null) scored.push({ el: c, s });
   }
-  return best;
+  scored.sort((a, b) => a.s - b.s);
+  return scored.map((x) => x.el);
+}
+
+export function findNext(current: HTMLElement | null, candidates: HTMLElement[], dir: Direction): HTMLElement | null {
+  if (!current) return null;
+  return rankInDirection(current, candidates, dir)[0] ?? null;
 }
 
 /** 没有焦点时的起点：视口内最靠左上的元素 */
@@ -200,15 +231,21 @@ export function isEditingText(el: Element | null): el is HTMLInputElement | HTML
 }
 
 /** 聚焦并滚到可见（只在元素不完整可见时才滚，避免画面乱跳） */
-export function focusAndReveal(el: HTMLElement): void {
+export function focusAndReveal(el: HTMLElement): boolean {
   if (el.matches('[data-tv-focusable]') && !el.hasAttribute('tabindex')) el.tabIndex = -1;
   if (isTextField(el)) guardTextField(el);
   el.focus({ preventScroll: true });
+  if (document.activeElement !== el) return false;
   const r = el.getBoundingClientRect();
   const margin = 48;
   const vh = window.innerHeight;
   const vw = window.innerWidth;
   if (r.top < margin || r.bottom > vh - margin || r.left < 0 || r.right > vw) {
-    el.scrollIntoView({ block: r.height > vh * 0.6 ? 'start' : 'center', inline: 'nearest', behavior: 'smooth' });
+    el.scrollIntoView({
+      block: r.height > vh * 0.6 ? 'start' : 'center',
+      inline: 'nearest',
+      behavior: (window as { __ltvInstantScroll?: boolean }).__ltvInstantScroll ? 'auto' : 'smooth',
+    });
   }
+  return true;
 }

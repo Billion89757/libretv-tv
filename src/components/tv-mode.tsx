@@ -5,8 +5,8 @@ import {
   beginTextEdit,
   currentScope,
   endTextEdit,
-  findNext,
   firstInViewport,
+  rankInDirection,
   focusableIn,
   focusAndReveal,
   isEditingText,
@@ -95,6 +95,11 @@ function handleBack(): boolean {
     endTextEdit(active);
     return true;
   }
+  // 展开着的下拉（如最近搜索）：先收起
+  if (active instanceof HTMLElement && active.getAttribute('aria-expanded') === 'true') {
+    sendEscape();
+    return true;
+  }
   const art = playerInFullscreen();
   if (art) {
     art.fullscreenWeb = false;
@@ -143,10 +148,9 @@ export function TvMode() {
         if (first) focusAndReveal(first);
         return Boolean(first);
       }
-      const next = findNext(current, candidates, dir);
-      if (next) {
-        focusAndReveal(next);
-        return true;
+      // 按远近依次尝试：个别元素 focus 失败时顺延到下一个，而不是原地卡住
+      for (const next of rankInDirection(current, candidates, dir).slice(0, 8)) {
+        if (focusAndReveal(next)) return true;
       }
       // 到底了：长列表可能是懒加载 / 虚拟列表，先滚一屏再找一次
       if (allowScrollRetry && (dir === 'down' || dir === 'up') && scope === document) {
@@ -220,8 +224,7 @@ export function TvMode() {
             if (dir === 'right' && end < len) return;
           }
         }
-        // 下拉框里上下键用来选项
-        if (active?.tagName === 'SELECT' && (dir === 'up' || dir === 'down')) return;
+        // 下拉框（select）：方向键照常导航，按 OK 由系统弹出选项列表
         navigate(dir);
         // 无论是否找到目标都吃掉事件：避免播放器快捷键在页面上误快进
         e.preventDefault();
@@ -267,6 +270,9 @@ export function TvMode() {
     window.addEventListener('keydown', onKeyDown, true);
 
     window.__ltvTvBack = handleBack;
+    // 调试 / 自动化检查用：当前范围内的可导航元素
+    (window as unknown as { __ltvFocusables?: () => HTMLElement[] }).__ltvFocusables = () =>
+      focusableIn(currentScope());
     // 在电视浏览器（无原生壳）里，Backspace 也当返回用
     const onBackspace = (e: KeyboardEvent) => {
       if (e.key !== 'Backspace' && e.key !== 'BrowserBack' && e.key !== 'GoBack') return;
